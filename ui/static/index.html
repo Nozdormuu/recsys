@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RecSys Lab · Instacart</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%236366f1'/%3E%3Ctext x='32' y='43' font-size='30' text-anchor='middle' fill='white' font-family='Arial'%3ERS%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<div class="orb orb-a"></div>
+<div class="orb orb-b"></div>
+<div class="orb orb-c"></div>
+
+<header class="topbar">
+  <div class="brand">
+    <div class="logo">RS</div>
+    <div class="brand-text">
+      <div class="brand-title">RecSys Lab</div>
+      <div class="brand-sub">Instacart Market Basket · FP-Growth и 1R + A1/A2/A3</div>
+    </div>
+  </div>
+  <nav class="tabs" id="tabs">
+    <button class="tab active" data-tab="demo">Демо</button>
+    <button class="tab" data-tab="compare">Сравнение</button>
+  </nav>
+  <div class="top-stats" id="topStats"></div>
+</header>
+
+<main>
+  <!-- ================= ДЕМО ================= -->
+  <section class="tab-panel active" id="tab-demo">
+    <div class="demo-grid">
+      <aside class="panel builder">
+        <div class="panel-head">
+          <h2>Корзина</h2>
+          <span class="badge" id="basketCount">0</span>
+        </div>
+
+        <div class="segmented" id="modeSwitch">
+          <button class="seg active" data-mode="basket">Своя корзина</button>
+          <button class="seg" data-mode="user">Реальный пользователь</button>
+        </div>
+
+        <div id="basketMode">
+          <label class="field-label" for="searchInput">Поиск товара</label>
+          <div class="search-wrap">
+            <input id="searchInput" autocomplete="off" placeholder="banana, milk, organic…">
+            <div id="searchResults" class="dropdown hidden"></div>
+          </div>
+          <div class="chips" id="basketChips">
+            <div class="chips-empty">Добавьте 3–5 товаров, как в задании: «накидал в корзину — что посоветует».</div>
+          </div>
+          <div class="row-actions">
+            <button class="ghost" id="btnPopular">5 популярных</button>
+            <button class="ghost" id="btnRandom">Случайные 5</button>
+            <button class="ghost danger" id="btnClear">Очистить</button>
+          </div>
+        </div>
+
+        <div id="userMode" class="hidden">
+          <label class="field-label" for="userInput">ID пользователя из тестовой выборки</label>
+          <div class="inline">
+            <input id="userInput" type="number" placeholder="например 897">
+            <button class="ghost" id="btnLoadUser">Загрузить</button>
+          </div>
+          <div class="user-suggest" id="userSuggest"></div>
+          <button class="ghost wide" id="btnLucky" title="Найти пользователя, где выбранный алгоритм угадал следующий заказ">Найти пользователя с попаданием</button>
+          <div class="user-card hidden" id="userCard"></div>
+        </div>
+
+        <div class="divider"></div>
+
+        <label class="field-label">Алгоритм</label>
+        <div class="algo-grid" id="algoGrid"></div>
+
+        <div class="divider"></div>
+
+        <div class="run-row">
+          <div class="n-box">
+            <label class="field-label" for="nInput">N</label>
+            <input id="nInput" type="number" min="1" max="20" value="10">
+          </div>
+          <button class="primary run-btn" id="btnRun">Рекомендовать</button>
+        </div>
+        <button class="secondary wide" id="btnCompare">Сравнить все алгоритмы</button>
+      </aside>
+
+      <section class="results">
+        <div id="resultHead" class="result-head">
+          <div class="placeholder">
+            <div class="placeholder-title">Здесь появятся рекомендации</div>
+            <div class="placeholder-sub">Добавьте товары в корзину и нажмите «Рекомендовать».</div>
+          </div>
+        </div>
+        <div class="notes" id="resultNotes"></div>
+        <div class="rec-list" id="resultList"></div>
+        <div class="ground hidden" id="groundTruth"></div>
+        <div class="compare-wrap hidden" id="compareWrap"></div>
+      </section>
+    </div>
+  </section>
+
+  <!-- ================= СРАВНЕНИЕ ================= -->
+  <section class="tab-panel" id="tab-compare">
+    <div class="panel">
+      <div class="panel-head">
+        <div>
+          <h2>Сравнение алгоритмов</h2>
+          <p class="muted" id="benchSub">Единый temporal split, одинаковые N и seed.</p>
+        </div>
+        <div class="metric-switch" id="metricSwitch"></div>
+      </div>
+      <div class="chart" id="benchChart"></div>
+      <div class="table-wrap"><table class="data" id="benchTable"></table></div>
+      <p class="footnote">
+        Precision / Recall / MAP / HitRate / Coverage считаются по holdout-заказу.
+        Latency для A1/A2/A3 — полный цикл (майнинг правил + обучение + инференс),
+        для классики — только инференс по всем пользователям.
+      </p>
+    </div>
+
+    <div class="grid-2">
+      <div class="panel">
+        <h3>Подбор k для K-means</h3>
+        <p class="muted">k выбирается по Precision@N на валидации.</p>
+        <div class="chart" id="kChart"></div>
+      </div>
+      <div class="panel">
+        <h3>Объяснители: fidelity</h3>
+        <p class="muted">Насколько суррогат (ID3 / 1R) воспроизводит решение модели.</p>
+        <div class="chart" id="explChart"></div>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="panel">
+        <h3>Cold-start</h3>
+        <div class="table-wrap"><table class="data" id="coldTable"></table></div>
+      </div>
+      <div class="panel">
+        <h3>Дополнительные метрики</h3>
+        <div class="table-wrap"><table class="data" id="extraTable"></table></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<div id="toast" class="toast"></div>
+
+<script src="/app.js"></script>
+</body>
+</html>
