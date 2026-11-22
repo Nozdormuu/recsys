@@ -1,0 +1,257 @@
+% !TEX program = pdflatex
+% РГР: next-basket на Instacart --- кратко, 11 слайдов.
+% Компиляция: pdflatex presentation.tex (дважды). Пакеты: beamer, babel-russian,
+% amsmath/amssymb, booktabs, graphicx. Заполните [ФИО, группа].
+\documentclass[aspectratio=169,11pt]{beamer}
+\usepackage[T2A]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[russian]{babel}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usetheme{Madrid}
+\setbeamertemplate{navigation symbols}{}
+\setlength{\tabcolsep}{4pt}
+
+\title[Next-basket на Instacart]{Рекомендательная система next-basket на данных Instacart}
+\author[РГР]{[ФИО, группа]}
+\date[22.11.2026, smoke]{22 ноября 2026, прогон \texttt{smoke}, seed 42}
+
+\begin{document}
+
+% --- 1. Задача -------------------------------------------------------
+\begin{frame}{Задача}
+{\large\bfseries Что докупить к собранной корзине}\par\smallskip
+По истории $H(u)$ построить $\mathrm{Top}\text{-}N(u)$, $N=10$, максимизирующие попадание в следующий заказ $T(u)$:
+\[
+\mathrm{Top}\text{-}N(u)=\operatorname*{arg\,max}_{S\subset I,\ |S|=N}\ \mathbb{E}\,|S\cap T(u)|,
+\qquad |I|=49\,688.
+\]
+\begin{itemize}\small
+  \item Сценарий: 5 товаров в корзине $\to$ 10 рекомендаций с причиной.
+  \item 10 моделей: FP-Growth и 1R (собственные, без mlxtend/sklearn), гибрид RRF, A1/A2/A3, 4 baseline.
+  \item Один split, один seed (42), одно $N$ (10) для всех.
+\end{itemize}
+\vfill
+{\scriptsize [ФИО, группа] \hfill 22 ноября 2026, прогон \texttt{smoke}, seed 42}
+\end{frame}
+
+% --- 2. Данные -------------------------------------------------------
+\begin{frame}{Данные: Instacart (Kaggle, 2017)}
+\small
+\begin{tabular}{@{}p{0.38\linewidth}p{0.27\linewidth}p{0.29\linewidth}@{}}
+\toprule
+Файл & Строк & Сущностей \\
+\midrule
+\texttt{orders.csv} & 3\,421\,083 заказа & 206\,209 пользователей \\
+\texttt{order\_products\_\_prior.csv} & 32\,434\,489 позиций & 3\,214\,874 prior-заказа \\
+\texttt{order\_products\_\_train.csv} & 1\,384\,617 позиций & 131\,209 заказов \\
+\texttt{products.csv} & 49\,688 товаров & 21 раздел \\
+\bottomrule
+\end{tabular}
+\begin{itemize}\small
+  \item Прогон \texttt{smoke}: 1\,200 пользователей (+200 cold-start), 18\,302 history-заказа; подвыборка фиксирована seed'ом.
+  \item Разреженность: 62.12 товаров в истории (медиана 45.0), 10.2 в целевом заказе.
+  \item Пороги: $\mathrm{supp}\ge0.01$, $\mathrm{conf}\ge0.1$, $\mathrm{lift}\ge1.0$; $|C(u)|\le80$; 35 признаков, 5 бинов.
+\end{itemize}
+\end{frame}
+
+% --- 3. Split и путаница названий ------------------------------------
+\begin{frame}{Split: \texttt{train.csv} у Kaggle --- не обучающая выборка}
+\small
+\begin{tabular}{@{}p{0.22\linewidth}p{0.72\linewidth}@{}}
+\toprule
+Что & Откуда \\
+\midrule
+Обучение & \texttt{prior.csv} $\to$ \texttt{history}: все prior-заказы, кроме последнего (18\,302) \\
+\texttt{val} & последний prior-заказ (1\,200) --- только подбор $k$ K-means \\
+\texttt{test} & \texttt{order\_products\_\_train.csv} (\texttt{eval\_set==\string"train\string"}, 1\,200) --- только метрики \\
+\texttt{eval\_set==\string"test\string"} & 75\,000 пользователей без меток --- не используется \\
+\bottomrule
+\end{tabular}
+\begin{block}{Важно про путаницу названий}
+\texttt{order\_products\_\_train.csv} --- заказы с известным ответом (holdout), а не данные для обучения. Все модели обучаются только на \texttt{history} из \texttt{prior.csv}.
+\end{block}
+\begin{itemize}\small
+  \item Проверено по данным: в \texttt{orders.parquet} 75\,000 строк \texttt{eval\_set=test} = ровно 75\,000 уникальных пользователей.
+  \item \texttt{src/data/split.py}: \texttt{data[\string"train\string"]} идёт только в \texttt{test\_order}/\texttt{test\_items}.
+  \item Ни один параметр по train-файлу не подбирается $\to$ утечки нет.
+\end{itemize}
+\end{frame}
+
+% --- 4. Обучение -----------------------------------------------------
+\begin{frame}{Обучение: что и на чём (только history)}
+\scriptsize
+\begin{tabular}{@{}p{0.24\linewidth}p{0.34\linewidth}p{0.34\linewidth}@{}}
+\toprule
+Этап & Данные & Результат (smoke) \\
+\midrule
+Признаки + Binner & history, 18\,302 заказа & 35 признаков, 5 бинов, матрица $1200\times35$ \\
+FP-Growth A1--A3 (mlxtend) & транзакции «пользователь $\to$ товары», 1\,200 & 208\,181 правило, universe 1\,205; маски 103\,321/208\,158/6\,066 \\
+K-means & 35 признаков; $k$ на val & $k=3$, silhouette 0.0702 \\
+Item-NB / Category-NB & пары (u, товар/раздел), веса из history & 1\,500 товаров, per-cluster [0,2] ($\ge300$ польз.); 21 класс, top-5 \\
+FP-Growth (свой) & history, universe 2\,000 популярных & 54\,010 наборов $\to$ 208\,431 правило, 6.35 с \\
+1R (свой) & признаки + «доминирующий раздел» & \texttt{dept\_share\_4}, acc 0.6567, 5 правил, 1.4 с \\
+Объяснители ID3/1R & выходы модели, не истинные заказы & $\le25\,000$ строк, глубина $\le4$, лист $\ge50$ \\
+Baseline & матрицы/частоты из history & ItemCF 4\,000/top-60; UserCF 1\,200/top-40; SVD 64 фактора/16\,288 \\
+Гибрид, cold-start & не обучаются & RRF; popularity-fallback \\
+\bottomrule
+\end{tabular}
+\par\smallskip
+Порядок: split $\to$ признаки $\to$ правила $\to$ $k$ на val $\to$ K-means/NB $\to$ A1--A3 $\to$ метрики $\to$ бенчмарк.
+\end{frame}
+
+% --- 5. FP-Growth ----------------------------------------------------
+\begin{frame}{FP-Growth (собственная реализация)}
+\small
+FP-tree $\to$ conditional pattern base $\to$ рекурсивный майнинг без генерации кандидатов; \texttt{max\_len}$=3$, $|X|,|Y|\le2$:
+\[
+\operatorname{supp}(X)=\frac{|\{t:X\subseteq t\}|}{|\mathcal T|},\quad
+\operatorname{conf}(X{\to}Y)=\frac{\operatorname{supp}(X\cup Y)}{\operatorname{supp}(X)},\quad
+\operatorname{lift}(X{\to}Y)=\frac{\operatorname{supp}(X\cup Y)}{\operatorname{supp}(X)\operatorname{supp}(Y)}.
+\]
+\[
+C(u)=\{\mathrm{cons}(X{\to}Y):X\subseteq\mathrm{basket}(u)\},\qquad \text{ранжирование по lift}.
+\]
+1\,200 транзакций, universe 2\,000 $\to$ \textbf{54\,010 наборов $\to$ 208\,431 правило}, 387 консеквентов, 6.35 с.
+\begin{block}{Контроль корректности (2 независимые проверки)}
+208\,431 vs 208\,181 у mlxtend (округление порогов); test-метрики точно совпадают с lift-ablation: P@10 $=0.01239$, MAP@10 $=0.00465$.
+\end{block}
+\end{frame}
+
+% --- 6. 1R и гибрид --------------------------------------------------
+\begin{frame}{1R (свой) и гибрид RRF}
+\small
+1R: класс --- доминирующий раздел истории; выбирается \emph{один} признак:
+\[
+\mathrm{error}(f)=\frac{1}{|U|}\sum_{u}\mathbf 1\bigl[\mathrm{rule}_f(\mathrm{bin}_f(u))\ne\mathrm{dept}(u)\bigr],
+\qquad f^{*}=\operatorname*{arg\,min}_f \mathrm{error}(f).
+\]
+$f^{*}=$ \texttt{dept\_share\_4} (доля produce): acc \textbf{0.6567}, 17 классов, 5 правил (bin $4\to$ produce), 1.4 с. Выдача: популярные товары раздела минус корзина.\par\medskip
+Гибрид (не обучается):
+\[
+\mathrm{score}(i)=\sum_m \frac{w_m}{60+\mathrm{rank}_m(i)},\qquad w_{\mathrm{FPG}}=1.0,\ w_{\mathrm{1R}}=0.8.
+\]
+Проверка: Strawberries, u\#24253: rank 3 FPG + rank 2 1R $\to$ $1/63+0.8/62=0.028776\approx0.0288$ (сходится с демо).
+\end{frame}
+
+% --- 7. Архитектуры --------------------------------------------------
+\begin{frame}{A1/A2/A3: слои не смешиваются}
+\scriptsize
+\begin{tabular}{@{}p{0.18\linewidth}p{0.25\linewidth}p{0.25\linewidth}p{0.25\linewidth}@{}}
+\toprule
+ & A1 (control) & A2 (reference) & A3 (target) \\
+\midrule
+Кандидаты & правила, фильтр по кластеру & правила $\cap$ top-5 категорий NB & правила по history \\
+K-means & фильтр правил & контекст NB-категории & контекст NB-ранжирования \\
+Ранжировщик & lift/conf & lift после фильтра & \textbf{NB} (единственный) \\
+Объяснитель & ID3 & 1R & ID3 \\
+\bottomrule
+\end{tabular}
+\small
+\[
+s(i)=\log P(i)+\sum_j \log P(\mathrm{bin}_j(u)\mid i),\qquad
+\mathrm{counts}_{\mathrm{blend}}=\mathrm{counts}_c+300\cdot P_{\mathrm{global}}.
+\]
+\begin{itemize}\small
+  \item Скоринг только по $C(u)$ ($\le80$); per-cluster NB для кластеров $\ge300$ польз.\ (0 и 2), иначе глобальная.
+  \item $k=3$ по val P@10 $=0.01708$ (silhouette максимален при $k=4$ --- геометрия, не качество).
+\end{itemize}
+\end{frame}
+
+% --- 8. Baseline и метрики -------------------------------------------
+\begin{frame}{Baseline и метрики}
+\small
+\begin{align*}
+&\text{Pop: } s(i)=\tfrac{|\{u:i\in H(u)\}|}{|U|};
+&&\text{ItemCF: } s(j)=\textstyle\sum_{i\in\mathrm{basket}}\cos(i,j),\ \cos=\tfrac{i\cdot j}{\|i\|\|j\|}\\
+&\text{UserCF: } s(j)=\textstyle\sum_{v\in\mathcal N(u)}\mathrm{sim}(v,u)\,\mathbf 1[j\in H(v)];
+&&\text{SVD: } X\approx U\Sigma V^{\top},\ s=V(V^{\top}\mathrm{basket})
+\end{align*}
+\[
+\mathrm{P@}N=\frac{|\mathrm{Top}N\cap T|}{N},\quad
+\mathrm{R@}N=\frac{|\mathrm{Top}N\cap T|}{|T|},\quad
+\mathrm{MAP@}N=\frac{1}{|U|}\sum_u\frac{1}{|K_u|}\sum_{k\in K_u}\mathrm{P@}k(u),
+\]
+\[
+\mathrm{Hit@}N=\frac{1}{|U|}\sum_u\mathbf 1\bigl[|\mathrm{Top}N\cap T|>0\bigr],\quad
+\mathrm{Cov}=\frac{|\bigcup_u \mathrm{Top}N(u)|}{49\,688},\quad
+K_u=\{k\le N: i_k\in T(u)\}.
+\]
+\scriptsize MAP --- среднее P@k по позициям попаданий (определение реализации); val/test независимы.
+\end{frame}
+
+% --- 9. Результаты ---------------------------------------------------
+\begin{frame}{Результаты (holdout, сортировка по test P@10)}
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llrrrrrrrr}
+\toprule
+Модель & Тип & P@10 val & R@10 val & MAP val & Hit val & Cov & P@10 test & MAP test & мс \\
+\midrule
+User-CF & classic & 0.01927 & 0.01554 & 0.00943 & 0.11750 & 0.00618 & \textbf{0.02690} & 0.01243 & 4518.5 \\
+Item-CF & classic & 0.01708 & 0.01648 & 0.00803 & 0.13583 & 0.02045 & 0.02208 & 0.01151 & 4187.3 \\
+Popularity & classic & 0.01733 & 0.01709 & 0.00867 & 0.14167 & 0.00091 & 0.02108 & 0.01158 & 27.6 \\
+\textbf{A3} & spec & 0.01708 & 0.01642 & 0.00756 & 0.12917 & 0.00539 & 0.02089 & 0.01150 & 62064.5 \\
+SVD & classic & 0.01625 & 0.01643 & 0.00876 & 0.14083 & 0.01004 & 0.01875 & 0.01033 & 1823.5 \\
+A1 & spec & 0.01308 & 0.01204 & 0.00554 & 0.10250 & 0.00481 & 0.01569 & 0.00626 & 53581.0 \\
+\textbf{1R} & pure & 0.01383 & 0.01321 & 0.00636 & 0.11083 & 0.00149 & 0.01492 & \textbf{0.00803} & 29663.9 \\
+Гибрид & mix & 0.00875 & 0.00771 & 0.00450 & 0.07750 & 0.00576 & 0.01242 & 0.00638 & 100583.1 \\
+FP-Growth & pure & 0.00933 & 0.00730 & 0.00348 & 0.07583 & 0.00555 & 0.01239 & 0.00465 & 70919.2 \\
+A2 & spec & 0.00840 & 0.00753 & 0.00376 & 0.07333 & 0.00622 & 0.01133 & 0.00484 & 99309.3 \\
+\bottomrule
+\end{tabular}}
+\begin{itemize}\scriptsize
+  \item 1R --- лучший MAP среди алгоритмов курса: $0.00803>0.00638$ (гибрид) $>0.00465$ (FPG); обходит A1/A2 по MAP.
+  \item A3 $>$ A1: $+0.00400$ val P@10, $+0.00520$ test --- NB-ранжирование точнее lift. A2 слабее: top-5 фильтр режет recall.
+  \item Latency A1--A3 --- полный цикл с обучением, у остальных --- инференс: несопоставимы напрямую.
+\end{itemize}
+\end{frame}
+
+% --- 10. Объяснения и устойчивость -----------------------------------
+\begin{frame}{Объяснители, cold-start, устойчивость}
+\small
+\centering
+\begin{tabular}{llrrr}
+\toprule
+Модель & Объяснитель & Fidelity & Глубина & Стабильность \\
+\midrule
+A1 & ID3 & 0.72204 & 3.75 & 0.87882 \\
+A2 & 1R & 0.43750 & 1.00 & 0.90000 \\
+\textbf{A3} & \textbf{ID3} & \textbf{0.73360} & 3.79 & \textbf{0.93848} \\
+A3 & 1R (abl.) & 0.70820 & 1.00 & 0.99906 \\
+\bottomrule
+\end{tabular}
+\begin{itemize}\small
+  \item 1R в A3: всего $-0.0254$ fidelity при глубине 1; 1R в A2 слаб --- 21 класс по одному признаку не предсказать.
+  \item Cold-start (200 польз.): P@10 $0.05600$, Hit $0.39500$ --- выше средних $\to$ popularity-fallback оправдан.
+  \item A3: 1.83\% пустых $C(u)$ $\to$ fallback; A1: 5.08\% fallback после кластерного фильтра.
+  \item Онлайн по одной корзине: 11.9--98.7 мс; обучение: FPG 6.35 с, 1R 1.4 с.
+\end{itemize}
+\end{frame}
+
+% --- 11. Демо и выводы -----------------------------------------------
+\begin{frame}{Демо и выводы}
+\scriptsize
+Корзина: Banana, Organic Strawberries, Bag of Organic Bananas, Organic Baby Spinach, Large Lemon.
+\par\smallskip
+\begin{columns}[t]
+\begin{column}{0.56\textwidth}
+\begin{itemize}\scriptsize
+  \item \textbf{FP-Growth} (пул 387, 98.7 мс): Organic Orzo (lift 5.59); Air Chilled Organic Boneless Skinless Chicken Breasts (5.54); Organic Shredded Carrots (5.47).
+  \item \textbf{1R} (54.3 мс): bin $4\to$ produce $\to$ Organic Hass Avocado, Organic Avocado, Limes.
+  \item \textbf{A3} (пул 80, 11.9 мс): Blood Oranges (1.00), Organic Banana (0.91), I Heart Baby Kale (0.86).
+\end{itemize}
+\end{column}
+\begin{column}{0.42\textwidth}
+\begin{itemize}\scriptsize
+  \item u\#24253 (история 12 $\to$ заказ 28): попаданий 1R --- 3, A3 --- 3, FPG --- 2, гибрид --- 2.
+  \item \textbf{Вывод}: 1R --- лучший MAP курса (0.00803); A3 --- целевая архитектура ($+0.00520$ к A1); FPG корректен (2 проверки); утечки нет.
+\end{itemize}
+\end{column}
+\end{columns}
+\vfill
+Запуск: \texttt{run\_experiments.py --smoke} $\to$ \texttt{benchmark\_all.py} $\to$ \texttt{make\_results\_doc.py} $\to$ \texttt{ui/server.py --tag smoke --port 8000}.
+\end{frame}
+
+\end{document}
