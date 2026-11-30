@@ -1,0 +1,42 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ipynb_checkpoints/
+
+# Virtual env
+.venv/
+
+# Datasets (download separately, see README)
+датасеты/
+датасеты/*
+artifacts/cache/
+
+# Large artifacts / model bundles (do not commit binaries)
+artifacts.zip
+artifacts/*.parquet
+artifacts/*.joblib
+artifacts/*.log
+artifacts/*.pid
+artifacts/*.json
+
+# Runtime logs / pid files
+*.log
+*.pid
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# LaTeX build byproducts
+Латех презентация/build/
+*.aux
+*.log
+*.nav
+*.out
+*.snm
+*.toc
+*.vrb

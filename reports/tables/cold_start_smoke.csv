@@ -1,0 +1,2 @@
+model,precision@10,recall@10,map@10,hit_rate@10,coverage,n_users
+popularity_fallback [cold-start],0.056,0.06366,0.04074,0.395,0.0002,200
